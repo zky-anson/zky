@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>烟花发射器</title>
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #080812;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none; -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  canvas { display: block; position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
+
+  .panel {
+    position: fixed; top: max(20px, env(safe-area-inset-top, 20px));
+    left: 50%; transform: translateX(-50%); z-index: 10;
+    background: rgba(12, 12, 32, 0.7);
+    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px; padding: 22px 26px 18px;
+    width: min(400px, 90vw);
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 8px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.04);
+  }
+  .panel.collapsed { padding: 10px 18px; width: auto; border-radius: 28px; cursor: pointer; }
+  .panel-title {
+    font-size: 19px; font-weight: 700; color: #fff;
+    text-align: center; margin-bottom: 16px; letter-spacing: 1px;
+    transition: all 0.4s;
+  }
+  .panel.collapsed .panel-title { font-size: 13px; margin-bottom: 0; white-space: nowrap; }
+  .panel-body { transition: all 0.4s; overflow: hidden; }
+  .panel.collapsed .panel-body { max-height: 0; opacity: 0; margin-top: 0; }
+  .input-group { margin-bottom: 10px; }
+  .input-group label {
+    display: block; font-size: 11px; color: rgba(255,255,255,0.5);
+    margin-bottom: 5px; letter-spacing: 0.5px; text-transform: uppercase;
+  }
+  .input-group input {
+    width: 100%; padding: 11px 14px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; color: #fff; font-size: 14px; outline: none;
+    transition: all 0.3s; caret-color: #ff6b9d;
+  }
+  .input-group input::placeholder { color: rgba(255,255,255,0.25); }
+  .input-group input:focus {
+    border-color: rgba(255,107,157,0.5);
+    box-shadow: 0 0 20px rgba(255,107,157,0.1);
+    background: rgba(255,255,255,0.07);
+  }
+  .panel-hint {
+    text-align: center; font-size: 11px;
+    color: rgba(255,255,255,0.3); margin-top: 12px; letter-spacing: 0.3px;
+  }
+  .panel.collapsed .panel-hint { display: none; }
+
+  .toggle-btn {
+    position: fixed; top: max(20px, env(safe-area-inset-top, 20px));
+    right: 14px; z-index: 11;
+    width: 38px; height: 38px; border-radius: 50%;
+    background: rgba(12,12,32,0.6); backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: rgba(255,255,255,0.65); font-size: 16px; cursor: pointer;
+    display: none; align-items: center; justify-content: center;
+    transition: all 0.3s;
+  }
+  .toggle-btn:hover { color: #fff; background: rgba(25,25,55,0.7); }
+
+  @media (max-width: 600px) {
+    .panel { padding: 16px 18px 14px; }
+    .panel-title { font-size: 16px; margin-bottom: 12px; }
+    .input-group input { padding: 10px 12px; font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div class="panel" id="panel">
+  <div class="panel-title">烟花发射器</div>
+  <div class="panel-body">
+    <div class="input-group">
+      <label>文字烟花</label>
+      <input type="text" id="textInput" placeholder="输入你想显示的文字…" maxlength="20" autocomplete="off">
+    </div>
+    <div class="input-group">
+      <label>Emoji 粒子</label>
+      <input type="text" id="emojiInput" placeholder="🎉😊🔥 输入Emoji表情…" autocomplete="off">
+    </div>
+    <div class="panel-hint">点击屏幕任意位置发射烟花</div>
+  </div>
+</div>
+<button class="toggle-btn" id="toggleBtn" title="展开面板">☰</button>
+
+<script>
+// ==================== 烟花发射器 ====================
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ==================== 音效引擎 ====================
+const Audio = (() => {
+  let ac = null;
+  const ctx = () => { if (!ac) try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){} return ac; };
+
+  // "咻~" —— 烟花升空
+  function whoosh() {
+    const a = ctx(); if (!a) return;
+    const t = a.currentTime;
+    // 双频哨声：主音+泛音
+    const o1 = a.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(180, t);
+    o1.frequency.exponentialRampToValueAtTime(2400, t + 0.5);
+    const g1 = a.createGain();
+    g1.gain.setValueAtTime(0.1, t);
+    g1.gain.setValueAtTime(0.06, t + 0.25);
+    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    const f1 = a.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.setValueAtTime(400, t);
+    f1.frequency.exponentialRampToValueAtTime(2600, t + 0.5);
+    f1.Q.value = 10;
+    o1.connect(f1); f1.connect(g1); g1.connect(a.destination);
+    o1.start(t); o1.stop(t + 0.6);
+
+    // 气流噪声
+    const len = a.sampleRate * 0.55;
+    const buf = a.createBuffer(1, len, a.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const p = i / len;
+      d[i] = (Math.random() * 2 - 1) * (0.8 - p * 0.6) * Math.exp(-p * 2.5);
+    }
+    const ns = a.createBufferSource(); ns.buffer = buf;
+    const ng = a.createGain();
+    ng.gain.setValueAtTime(0.15, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    ns.connect(ng); ng.connect(a.destination);
+    ns.start(t); ns.stop(t + 0.6);
+  }
+
+  // "噼里啪啦" —— 烟花绽放爆裂声（初始大爆 + 后续持续小爆）
+  function crackle() {
+    const a = ctx(); if (!a) return;
+    const t = a.currentTime;
+
+    // 第一声：大爆"嘭"
+    const oBase = a.createOscillator();
+    oBase.type = 'triangle';
+    oBase.frequency.setValueAtTime(80, t);
+    oBase.frequency.exponentialRampToValueAtTime(20, t + 0.4);
+    const gBase = a.createGain();
+    gBase.gain.setValueAtTime(0.55, t);
+    gBase.gain.setValueAtTime(0.25, t + 0.02);
+    gBase.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    oBase.connect(gBase); gBase.connect(a.destination);
+    oBase.start(t); oBase.stop(t + 0.5);
+
+    const len = a.sampleRate * 0.8;
+    const buf = a.createBuffer(1, len, a.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const p = i / len;
+      // 初始大爆 + 高频碎片
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-p * 5);
+    }
+    const ns = a.createBufferSource(); ns.buffer = buf;
+    const nf = a.createBiquadFilter();
+    nf.type = 'lowpass';
+    nf.frequency.setValueAtTime(5000, t);
+    nf.frequency.exponentialRampToValueAtTime(300, t + 0.6);
+    const ng = a.createGain();
+    ng.gain.setValueAtTime(0.35, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+    ns.connect(nf); nf.connect(ng); ng.connect(a.destination);
+    ns.start(t); ns.stop(t + 0.7);
+
+    // 后续噼里啪啦小爆：0.2秒后开始，持续~2秒
+    const pulseStart = t + 0.15;
+    const pulseCount = 22;
+    for (let i = 0; i < pulseCount; i++) {
+      const pt = pulseStart + rand(0, 2);
+      const plen = a.sampleRate * rand(0.02, 0.07);
+      const pbuf = a.createBuffer(1, plen, a.sampleRate);
+      const pd = pbuf.getChannelData(0);
+      const shape = rand(0.5, 1);
+      for (let j = 0; j < plen; j++) {
+        const pp = j / plen;
+        pd[j] = (Math.random() * 2 - 1) * Math.exp(-pp * rand(10, 20)) * shape;
+      }
+      const ps = a.createBufferSource(); ps.buffer = pbuf;
+      const pg = a.createGain();
+      pg.gain.setValueAtTime(rand(0.05, 0.16), pt);
+      pg.gain.exponentialRampToValueAtTime(0.001, pt + 0.08);
+      const pf = a.createBiquadFilter();
+      pf.type = 'highpass';
+      pf.frequency.value = rand(1500, 5000);
+      ps.connect(pf); pf.connect(pg); pg.connect(a.destination);
+      ps.start(pt); ps.stop(pt + 0.1);
+    }
+  }
+
+  // 文字烟花魔法音
+  function magic() {
+    const a = ctx(); if (!a) return;
+    const t = a.currentTime;
+    const o = a.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(450, t);
+    o.frequency.exponentialRampToValueAtTime(1600, t + 0.25);
+    o.frequency.exponentialRampToValueAtTime(700, t + 0.7);
+    const g = a.createGain();
+    g.gain.setValueAtTime(0.05, t);
+    g.gain.setValueAtTime(0.1, t + 0.15);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+    o.connect(g); g.connect(a.destination);
+    o.start(t); o.stop(t + 0.8);
+  }
+
+  return { whoosh, crackle, magic };
+})();
+
+// ==================== Canvas ====================
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let W, H, dpr;
+
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// ==================== 星空 ====================
+const stars = [];
+function initStars() {
+  stars.length = 0;
+  for (let i = 0, n = W * H / 2200 | 0; i < n; i++)
+    stars.push({ x: rand(0,W), y: rand(0,H), r: rand(0.4,1.6), a: rand(0.2,0.8), s: rand(0.004,0.018), o: rand(0,Math.PI*2) });
+}
+initStars(); addEventListener('resize', initStars);
+
+function drawStars(t) {
+  for (const s of stars) {
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(255,255,255,${s.a*(0.5+0.5*Math.sin(t*s.s+s.o))})`;
+    ctx.fill();
+  }
+}
+
+// ==================== 几何图形 ====================
+const shapes = ['circle','star','triangle','hexagon','diamond'];
+function drawShape(type, x, y, s, c, a) {
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = c;
+  ctx.beginPath();
+  if (type === 'circle') ctx.arc(x, y, s, 0, Math.PI*2);
+  else if (type === 'star') {
+    for (let i = 0; i < 10; i++) {
+      const r = i%2 ? s*0.4 : s;
+      const px = x + Math.cos(i*Math.PI/5-Math.PI/2)*r;
+      const py = y + Math.sin(i*Math.PI/5-Math.PI/2)*r;
+      i ? ctx.lineTo(px,py) : ctx.moveTo(px,py);
+    }
+    ctx.closePath();
+  } else if (type === 'triangle') {
+    ctx.moveTo(x, y-s*0.7); ctx.lineTo(x-s*0.65, y+s*0.55);
+    ctx.lineTo(x+s*0.65, y+s*0.55); ctx.closePath();
+  } else if (type === 'hexagon') {
+    for (let i = 0; i < 6; i++) {
+      const px = x + Math.cos(i*Math.PI/3-Math.PI/2)*s;
+      const py = y + Math.sin(i*Math.PI/3-Math.PI/2)*s;
+      i ? ctx.lineTo(px,py) : ctx.moveTo(px,py);
+    }
+    ctx.closePath();
+  } else if (type === 'diamond') {
+    ctx.moveTo(x, y-s); ctx.lineTo(x+s*0.6, y);
+    ctx.lineTo(x, y+s); ctx.lineTo(x-s*0.6, y); ctx.closePath();
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+// ==================== 粒子池 ====================
+const pool = [];
+function getP() { return pool.length ? pool.pop() : {}; }
+function putP(p) { if (pool.length < 3000) pool.push(p); }
+
+// ==================== 烟花类 ====================
+class Firework {
+  constructor(x, ty, hue, textPts, emojis) {
+    this.cx = x; this.cy = ty;   // 爆炸中心（目标）
+    this.x = x; this.y = H;
+    this.ty = ty; this.hue = hue;
+    this.textPts = textPts;
+    this.emojis = emojis;
+    this.pts = [];         // 主粒子
+    this.sparks = [];      // 闪烁光点（持续生成）
+    this.trail = [];       // 拖尾
+    this.phase = 'rise';   // rise | boom | text
+    this.speed = rand(10, 16);
+    this.age = 0;
+    this.dead = false;
+    this.isText = !!textPts;
+    this.boomed = false;
+    this.sparkTimer = 0;
+  }
+
+  update(dt) {
+    this.age += dt;
+    if (this.phase === 'rise') {
+      this.y -= this.speed * 60 * dt;
+      if (Math.random() < 0.75)
+        this.trail.push({ x: this.x+rand(-3,3), y: this.y+rand(0,6), r: rand(1.5,3.8), a: 0.9, l: 0.55, h: this.hue });
+      if (this.y <= this.ty) {
+        this.y = this.ty;
+        this.phase = this.isText ? 'text' : 'boom';
+        this._create();
+        this._sparkles();
+        this.boomed = true;
+        Audio.crackle();
+        if (this.isText) Audio.magic();
+      }
+    } else if (this.phase === 'boom') {
+      // 常规烟花：快速扩散到目标半径 → 小范围悬浮闪烁 → 维持~4秒 → 渐隐
+      const boomAge = this.age - this._boomStart;
+      const deployT = clamp(boomAge / 0.35, 0, 1);     // 0.35s 到达目标半径
+      const holdT = clamp((boomAge - 0.35) / 3.8, 0, 1);  // 0.35~4.15s 维持
+      const fadeT = clamp((boomAge - 4.0) / 1.5, 0, 1);   // 4s 后消散
+
+      for (const p of this.pts) {
+        // 1) 快速扩散（从中心 → 目标半径+角度）
+        if (deployT < 1) {
+          const ease = 1 - Math.pow(1 - deployT, 2);
+          p.x = this.cx + Math.cos(p.ang) * p.tr * ease;
+          p.y = this.cy + Math.sin(p.ang) * p.tr * ease;
+        } else {
+          // 2) 目标位置 + 小范围抖动悬浮 + 轻缓重力
+          const tx = this.cx + Math.cos(p.ang) * p.tr;
+          const ty = this.cy + Math.sin(p.ang) * p.tr + (boomAge - 0.35) * p.driftY;
+          p.tx = tx; p.ty = ty;
+          // 弹簧拉回目标位置
+          const dx = tx - p.x;
+          const dy = ty - p.y;
+          p.vx = (p.vx + dx * 6 * dt) * 0.75;
+          p.vy = (p.vy + dy * 6 * dt) * 0.75;
+          p.vy += p.g * dt * 0.3;
+          p.x += p.vx;
+          p.y += p.vy;
+          // 加入随机扰动
+          p.x += Math.sin(boomAge * p.wobbleF + p.seed) * 0.35;
+          p.y += Math.cos(boomAge * p.wobbleF * 0.7 + p.seed) * 0.3;
+        }
+        // 3) 闪烁：透明度随 sin 波动
+        const baseA = fadeT > 0 ? 1 - fadeT : 1;
+        const twinkle = 0.6 + 0.4 * Math.sin(boomAge * p.twinkleF + p.seed);
+        p.a = baseA * twinkle;
+        p.s = p.bs * (fadeT > 0 ? (1 - fadeT * 0.5) : 1);
+      }
+      this.pts = this.pts.filter(p => p.a > 0.02);
+
+      // 持续生成微闪粒子（噼里啪啦视觉火花）
+      this.sparkTimer -= dt;
+      if (fadeT < 0.6 && this.sparkTimer <= 0) {
+        this.sparkTimer = rand(0.05, 0.15);
+        for (let i = 0, n = randInt(3, 8); i < n; i++) {
+          const ang = rand(0, Math.PI*2);
+          const r = rand(10, 80);
+          this.sparks.push({
+            x: this.cx + Math.cos(ang)*r + rand(-5,5),
+            y: this.cy + Math.sin(ang)*r + rand(-5,5),
+            vx: rand(-20,20), vy: rand(-20,20),
+            r: rand(0.8, 1.8), l: rand(0.3, 0.8), ml: 0.8,
+            a: 1, h: rand(this.hue-25, this.hue+25), g: rand(10,40)
+          });
+        }
+      }
+      for (const s of this.sparks) {
+        s.l -= dt; if (s.l <= 0) continue;
+        s.x += s.vx*dt; s.y += s.vy*dt; s.vy += s.g*dt;
+        s.a = clamp(s.l/s.ml,0,1) * (0.5 + 0.5 * Math.sin(s.l * 40));
+      }
+      this.sparks = this.sparks.filter(s => s.l > 0);
+
+      if (fadeT >= 1 && !this.pts.length && !this.sparks.length) this.dead = true;
+    } else if (this.phase === 'text') {
+      // 文字烟花：爆炸扩散 → 文字渐显 → 维持4秒 → 一起飘散
+      const boomAge = this.age - this._boomStart;
+      const expandT = clamp(boomAge / 0.3, 0, 1);           // 0.3s 爆炸扩散
+      const revealT = clamp((boomAge - 0.15) / 0.85, 0, 1);   // 0.15~1.0s 文字聚拢渐显
+      const fadeT = clamp((boomAge - 4.2) / 2.0, 0, 1);      // 4.2s 后一起消散（总维持约4秒）
+
+      for (const p of this.pts) {
+        if (p.isT) {
+          if (expandT < 1) {
+            const d = expandT * p.sd;
+            p.x = this.cx + Math.cos(p.ang) * d;
+            p.y = this.cy + Math.sin(p.ang) * d;
+            p.a = 1; p.s = p.bs;
+          } else if (revealT < 1) {
+            const e = 1 - Math.pow(1 - revealT, 3);
+            p.x = p.sx + (p.tx - p.sx) * e;
+            p.y = p.sy + (p.ty2 - p.sy) * e;
+            p.a = 0.45 + 0.55 * revealT;
+            p.s = p.bs * (0.75 + 0.25 * revealT);
+          } else if (fadeT <= 0) {
+            // 维持：文字位置 + 微微浮动 + 闪烁
+            p.x = p.tx + Math.sin(boomAge * 2.2 + p.seed) * 1.2;
+            p.y = p.ty2 + Math.cos(boomAge * 1.8 + p.seed) * 1.0;
+            const tw = 0.82 + 0.18 * Math.sin(boomAge * 3.5 + p.seed);
+            p.a = tw;
+            p.s = p.bs;
+          } else {
+            // 消散：随装饰粒子一起飘散下沉
+            const floatX = Math.sin(boomAge * 3 + p.seed) * fadeT * 5;
+            const floatY = Math.cos(boomAge * 2 + p.seed) * fadeT * 3 - fadeT * fadeT * 80 * dt * 60;
+            p.x += floatX * dt;
+            p.y += floatY * dt;
+            p.a = 1 - fadeT;
+            p.s = p.bs * (1 - fadeT * 0.65);
+          }
+        } else {
+          // 装饰粒子：先随爆炸扩散 → 之后在文字周围慢速漂浮
+          if (expandT < 1) {
+            const e = 1 - Math.pow(1 - expandT, 2);
+            p.x = this.cx + p.vx * dt * 60 * (expandT * 0.3 + 0.05);
+            p.y = this.cy + p.vy * dt * 60 * (expandT * 0.3 + 0.05);
+            // 其实直接用 vx*dt*60 在 for 里累加就行，这里修正：
+          } else {
+            p.vx *= 0.985; p.vy *= 0.985;
+            p.vy += p.g * dt * 0.2;
+            p.x += p.vx * dt; p.y += p.vy * dt;
+            p.x += Math.sin(boomAge * p.wF + p.seed) * 0.2;
+            p.y += Math.cos(boomAge * p.wF * 0.8 + p.seed) * 0.15;
+          }
+          // 衰减：在 reveal 过程中保持，fadeT 时一起淡出
+          const lifeA = fadeT > 0
+            ? clamp(1 - fadeT - p.lagFade, 0, 1)
+            : (boomAge < 3.8 ? clamp(0.7 + 0.3 * Math.sin(boomAge * 4 + p.seed), 0, 1) : clamp(0.9 - (boomAge-3.8)/0.4, 0, 1));
+          p.a = lifeA;
+          p.s = p.bs * (fadeT > 0 ? (1 - fadeT * 0.5) : 1);
+        }
+      }
+      // 清理已死装饰粒子
+      this.pts = this.pts.filter(p => p.isT || p.a > 0.02);
+
+      // 文字周围持续迸出小火花
+      this.sparkTimer -= dt;
+      if (fadeT < 0.5 && this.sparkTimer <= 0) {
+        this.sparkTimer = rand(0.06, 0.18);
+        for (let i = 0, n = randInt(3, 7); i < n; i++) {
+          const sample = pick(this.textPts || [{x:0,y:0}]);
+          this.sparks.push({
+            x: this.cx + sample.x + rand(-8,8),
+            y: this.cy + sample.y + rand(-8,8),
+            vx: rand(-30,30), vy: rand(-40,10),
+            r: rand(0.7, 1.6), l: rand(0.25, 0.7), ml: 0.7,
+            a: 1, h: rand(this.hue-20, this.hue+20), g: rand(20,50)
+          });
+        }
+      }
+      for (const s of this.sparks) {
+        s.l -= dt; if (s.l <= 0) continue;
+        s.x += s.vx*dt; s.y += s.vy*dt; s.vy += s.g*dt;
+        s.a = clamp(s.l/s.ml,0,1) * (0.55 + 0.45 * Math.sin(s.l * 35));
+      }
+      this.sparks = this.sparks.filter(s => s.l > 0);
+
+      if (fadeT >= 1 && !this.pts.length && !this.sparks.length) {
+        this.pts.forEach(p => putP(p)); this.pts = []; this.dead = true;
+      }
+    }
+
+    // 修正：装饰粒子在 expandT 阶段的正确累加（上面直接写 cx+vx*dt 不对，改成逐帧累加）
+    if (this.phase === 'text') {
+      const boomAge = this.age - this._boomStart;
+      if (boomAge < 0.3) {
+        for (const p of this.pts) {
+          if (!p.isT) {
+            p.x = this.cx + (p.vx * 60) * boomAge * 0.7;
+            p.y = this.cy + (p.vy * 60) * boomAge * 0.7;
+          }
+        }
+      }
+    }
+    if (this.phase === 'boom' && (this.age - this._boomStart) < 0.35) {
+      // 常规烟花 deploy 阶段已通过公式直接设置位置，无需累加
+    }
+
+    for (const t of this.trail) { t.l -= dt; t.a = clamp(t.l/0.55,0,1)*0.7; }
+    this.trail = this.trail.filter(t => t.l > 0);
+  }
+
+  _create() {
+    this._boomStart = this.age;
+    if (this.isText) {
+      const n = this.textPts.length;
+      for (let i = 0; i < n; i++) {
+        const pt = this.textPts[i];
+        const ang = rand(0, Math.PI*2);
+        const sd = rand(35, 100);
+        const p = getP();
+        p.x = this.cx; p.y = this.cy;
+        p.tx = this.cx + pt.x; p.ty2 = this.cy + pt.y;
+        p.sx = this.cx + Math.cos(ang)*sd; p.sy = this.cy + Math.sin(ang)*sd;
+        p.sd = sd; p.ang = ang;
+        p.bs = rand(2.5, 5.5); p.s = p.bs;
+        p.a = 0; p.l = p.ml = 10; p.seed = rand(0, 999);
+        p.h = this.hue; p.sat = rand(75,100); p.lit = rand(60,82);
+        p.isT = true;
+        p.st = this.emojis ? null : pick(shapes);
+        p.emo = this.emojis ? pick(this.emojis) : null;
+        this.pts.push(p);
+      }
+      // 装饰粒子（在文字周围绽放，维持时间与文字同步）
+      for (let i = 0, m = randInt(100, 160); i < m; i++) {
+        const ang = rand(0, Math.PI*2);
+        const tr = rand(20, 100);
+        const p = getP();
+        p.x = this.cx; p.y = this.cy;
+        p.vx = Math.cos(ang) * (tr * 1.2) / 0.7;
+        p.vy = Math.sin(ang) * (tr * 1.2) / 0.7;
+        p.bs = rand(1.5, 4); p.s = p.bs;
+        p.a = 1; p.l = p.ml = 10;
+        p.h = rand(this.hue-30, this.hue+30); p.sat = rand(70,100); p.lit = rand(55,80);
+        p.isT = false; p.g = rand(20, 60);
+        p.st = this.emojis ? null : pick(shapes);
+        p.emo = this.emojis ? pick(this.emojis) : null;
+        p.wF = rand(1.5, 4); p.seed = rand(0,999);
+        p.lagFade = rand(0, 0.3);
+        this.pts.push(p);
+      }
+    } else {
+      // 常规烟花：小范围绽放（每个粒子有目标半径+角度，悬浮+抖动）
+      const layers = randInt(2, 3);
+      for (let l = 0; l < layers; l++) {
+        const n = l === 0 ? randInt(90, 140) : randInt(60, 100);
+        const h = l === 0 ? this.hue : rand(this.hue-35, this.hue+35);
+        const tr = l === 0 ? rand(35, 85) : rand(15, 45);
+        const spread = l === 0 ? rand(-8, 8) : rand(-4, 4);
+
+        for (let i = 0; i < n; i++) {
+          const ang = rand(0, Math.PI*2);
+          const p = getP();
+          p.x = this.cx; p.y = this.cy;
+          p.vx = 0; p.vy = 0;
+          p.tr = tr + rand(-5, 5) + spread * rand(-1,1);
+          p.ang = ang;
+          p.driftY = rand(-5, 15);
+          p.g = rand(15, 45);
+          p.wobbleF = rand(1.5, 4.5);
+          p.twinkleF = rand(3, 9);
+          p.seed = rand(0, 999);
+          p.bs = l === 0 ? rand(2, 4.5) : rand(1.5, 3);
+          p.s = p.bs;
+          p.a = 1; p.l = p.ml = 6;
+          p.h = rand(h-10, h+10); p.sat = rand(75, 100); p.lit = rand(58, 82);
+          p.isT = false;
+          p.st = this.emojis ? null : pick(shapes);
+          p.emo = this.emojis ? pick(this.emojis) : null;
+          this.pts.push(p);
+        }
+      }
+    }
+  }
+
+  _sparkles() {
+    // 初始火花
+    const n = this.isText ? randInt(40, 70) : randInt(60, 100);
+    for (let i = 0; i < n; i++) {
+      const ang = rand(0, Math.PI*2);
+      const sp = rand(30, 180);
+      this.sparks.push({
+        x: this.cx, y: this.cy,
+        vx: Math.cos(ang)*sp,
+        vy: Math.sin(ang)*sp,
+        r: rand(0.6, 2), l: rand(0.4, 1.4), ml: 1.4,
+        a: 1, h: rand(this.hue-20, this.hue+20), g: rand(20,70)
+      });
+    }
+  }
+
+  draw() {
+    // 拖尾
+    for (const t of this.trail) {
+      ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, Math.PI*2);
+      ctx.fillStyle = `hsla(${t.h||this.hue},80%,75%,${t.a})`; ctx.fill();
+    }
+    // 上升光点
+    if (this.phase === 'rise') {
+      const g = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, 20);
+      g.addColorStop(0, `hsla(${this.hue},100%,88%,0.92)`);
+      g.addColorStop(0.3, `hsla(${this.hue},100%,70%,0.4)`);
+      g.addColorStop(1, `hsla(${this.hue},100%,70%,0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(this.x, this.y, 20, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(this.x, this.y, 2.8, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(255,255,255,0.96)'; ctx.fill();
+    }
+    // 爆炸闪光（绽放瞬间）
+    if (this.boomed) {
+      const since = this.age - this._boomStart;
+      if (since < 0.15) {
+        const a = 1 - since/0.15;
+        const g = ctx.createRadialGradient(this.cx, this.cy, 0, this.cx, this.cy, 70);
+        g.addColorStop(0, `rgba(255,255,255,${0.85*a})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(this.cx, this.cy, 70, 0, Math.PI*2); ctx.fill();
+      }
+      // 绽放持续光晕
+      if (since >= 0.15 && since < 4.0) {
+        const haloA = 0.18 * (since < 1.0 ? (1-since*0.7) : (Math.max(0, 1 - (since-1)/3)));
+        const g = ctx.createRadialGradient(this.cx, this.cy, 0, this.cx, this.cy, 90);
+        g.addColorStop(0, `hsla(${this.hue},100%,70%,${haloA})`);
+        g.addColorStop(1, `hsla(${this.hue},100%,70%,0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(this.cx, this.cy, 90, 0, Math.PI*2); ctx.fill();
+      }
+    }
+    // 闪烁火花
+    for (const s of this.sparks) {
+      if (s.l <= 0) continue;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2);
+      ctx.fillStyle = `hsla(${s.h},100%,82%,${s.a})`; ctx.fill();
+    }
+    // 主粒子
+    for (const p of this.pts) {
+      if (!p.isT && p.a < 0.02) continue;
+      const c = `hsla(${p.h},${p.sat}%,${p.lit}%,${clamp(p.a,0,1)})`;
+      if (p.emo) {
+        ctx.save(); ctx.globalAlpha = clamp(p.a,0,1);
+        ctx.font = `${p.s*3.5}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(p.emo, p.x, p.y);
+        ctx.restore();
+      } else if (p.st) {
+        drawShape(p.st, p.x, p.y, p.s, c, clamp(p.a,0,1));
+      }
+    }
+  }
+}
+
+// ==================== 文字像素提取 ====================
+function extractTextPixels(text) {
+  if (!text || !text.trim()) return null;
+  const c = document.createElement('canvas');
+  const cx = c.getContext('2d');
+  const fs = text.length <= 2 ? 120 : text.length <= 4 ? 80 : text.length <= 8 ? 50 : 36;
+  cx.font = `bold ${fs}px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif`;
+  const m = cx.measureText(text);
+  const tw = m.width, th = fs, pad = 20;
+  c.width = tw + pad*2; c.height = th + pad*2;
+  cx.font = `bold ${fs}px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif`;
+  cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  cx.fillText(text, c.width/2, c.height/2);
+  const img = cx.getImageData(0, 0, c.width, c.height);
+  const pts = [];
+  const step = Math.max(1, text.length <= 2 ? 2 : text.length <= 4 ? 3 : 4);
+  for (let y = 0; y < c.height; y += step)
+    for (let x = 0; x < c.width; x += step)
+      if (img.data[(y*c.width + x)*4 + 3] > 128)
+        pts.push({ x: x - c.width/2, y: y - c.height/2 });
+  return pts.length ? pts : null;
+}
+
+function extractEmojis(text) {
+  if (!text || !text.trim()) return null;
+  const m = text.match(/(\p{Emoji_Presentation}|\p{Emoji}\uFE0F|\p{Extended_Pictographic})/gu);
+  return m && m.length ? [...new Set(m)] : null;
+}
+
+// ==================== 发射 ====================
+const fireworks = [];
+let lastFire = 0;
+
+function launch(x, y) {
+  const now = performance.now();
+  if (now - lastFire < 280) return;
+  lastFire = now;
+
+  const text = document.getElementById('textInput').value.trim();
+  const emojiText = document.getElementById('emojiInput').value.trim();
+  const textPts = extractTextPixels(text);
+  const emojis = extractEmojis(emojiText);
+  const ty = rand(H*0.2, H*0.55);
+  const hue = rand(0, 360);
+
+  Audio.whoosh();
+  fireworks.push(new Firework(x, ty, hue, textPts, emojis));
+}
+
+// ==================== 事件 ====================
+canvas.addEventListener('click', e => launch(e.clientX, e.clientY));
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  const t = e.touches[0];
+  if (t) launch(t.clientX, t.clientY);
+}, { passive: false });
+
+['textInput','emojiInput'].forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener('click', e => e.stopPropagation());
+  el.addEventListener('touchstart', e => e.stopPropagation());
+});
+
+// 面板折叠
+const panel = document.getElementById('panel');
+const toggleBtn = document.getElementById('toggleBtn');
+let collapsed = false;
+
+function collapse() {
+  panel.classList.add('collapsed');
+  toggleBtn.style.display = 'flex';
+  collapsed = true;
+}
+function expand() {
+  panel.classList.remove('collapsed');
+  collapsed = false;
+}
+toggleBtn.addEventListener('click', e => { e.stopPropagation(); expand(); toggleBtn.style.display = 'none'; });
+
+canvas.addEventListener('click', () => { if (!collapsed) collapse(); });
+canvas.addEventListener('touchstart', () => { if (!collapsed) collapse(); });
+panel.addEventListener('click', e => {
+  if (collapsed) { expand(); toggleBtn.style.display = 'none'; }
+  e.stopPropagation();
+});
+
+// ==================== 主循环 ====================
+let lastTime = performance.now();
+
+function frame(time) {
+  const dt = clamp((time - lastTime) / 1000, 0.001, 0.1);
+  lastTime = time;
+
+  ctx.clearRect(0, 0, W, H);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0a0a1e'); bg.addColorStop(0.5, '#0d1028'); bg.addColorStop(1, '#080812');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  drawStars(time * 0.001);
+
+  // 更新绘制所有烟花，不干扰任何活跃烟花
+  for (const fw of fireworks) { fw.update(dt); fw.draw(); }
+
+  // 仅清理已标记死亡的烟花
+  for (let i = fireworks.length - 1; i >= 0; i--) {
+    if (fireworks[i].dead) fireworks.splice(i, 1);
+  }
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// 键盘回车
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && document.activeElement && document.activeElement.tagName === 'INPUT')
+    launch(rand(W*0.2, W*0.8), rand(H*0.3, H*0.5));
+});
+</script>
+</body>
+</html>

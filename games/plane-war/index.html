@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>飞机大战 · Sky Warfare</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #000;
+    overflow: hidden;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #game-container {
+    position: fixed; top: 0; left: 0;
+    width: 100vw; height: 100vh;
+    display: flex; justify-content: center; align-items: center;
+    background: radial-gradient(ellipse at center, #0D1033 0%, #050814 70%, #000000 100%);
+  }
+  #game-wrapper {
+    position: relative; width: 800px; height: 1200px;
+    transform-origin: center center; overflow: hidden;
+    box-shadow: 0 0 60px rgba(0, 240, 255, 0.3);
+    border: 1px solid rgba(0, 240, 255, 0.2);
+    border-radius: 8px;
+  }
+  #game-canvas { display: block; width: 800px; height: 1200px; background: #000; }
+  .overlay {
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    justify-content: center; align-items: center;
+    background: rgba(10, 14, 39, 0.85);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    z-index: 100; transition: opacity 0.3s ease;
+  }
+  .game-title {
+    font-size: 72px; font-weight: bold;
+    background: linear-gradient(180deg, #00F0FF 0%, #0088AA 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text; letter-spacing: 8px; margin-bottom: 10px;
+    animation: titleGlow 2s ease-in-out infinite;
+  }
+  @keyframes titleGlow {
+    0%, 100% { filter: drop-shadow(0 0 20px rgba(0, 240, 255, 0.5)); }
+    50% { filter: drop-shadow(0 0 40px rgba(0, 240, 255, 0.8)); }
+  }
+  .game-subtitle {
+    font-size: 24px; color: #00F0FF; letter-spacing: 4px;
+    margin-bottom: 60px; opacity: 0.8;
+  }
+  .menu-btn {
+    width: 320px; padding: 18px 0; margin: 12px 0;
+    font-size: 22px; font-weight: 600; color: #00F0FF;
+    background: rgba(0, 240, 255, 0.1);
+    border: 2px solid #00F0FF; border-radius: 4px;
+    cursor: pointer; letter-spacing: 4px;
+    transition: all 0.2s ease; text-transform: uppercase;
+  }
+  .menu-btn:hover, .menu-btn:active {
+    background: rgba(0, 240, 255, 0.3);
+    box-shadow: 0 0 20px rgba(0, 240, 255, 0.5);
+    transform: scale(1.02);
+  }
+  .menu-btn.primary {
+    background: linear-gradient(180deg, #00F0FF 0%, #0088AA 100%);
+    color: #000; border-color: #00F0FF;
+  }
+  .menu-btn.primary:hover { box-shadow: 0 0 30px rgba(0, 240, 255, 0.8); }
+  .menu-footer {
+    position: absolute; bottom: 40px;
+    color: rgba(255, 255, 255, 0.4); font-size: 14px; letter-spacing: 2px;
+  }
+  .menu-footer .key-hint { color: #00F0FF; }
+  #hud {
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none; z-index: 50;
+  }
+  .hud-top {
+    position: absolute; top: 0; left: 0; width: 100%;
+    padding: 20px; display: flex;
+    justify-content: space-between; align-items: flex-start;
+  }
+  .hud-left, .hud-right { display: flex; flex-direction: column; gap: 8px; }
+  .hud-bar { display: flex; align-items: center; gap: 10px; }
+  .hud-label {
+    font-size: 14px; color: rgba(255, 255, 255, 0.7);
+    letter-spacing: 1px; min-width: 50px;
+  }
+  .bar-container {
+    width: 200px; height: 14px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 7px; overflow: hidden; position: relative;
+  }
+  .bar-fill { height: 100%; border-radius: 7px; transition: width 0.2s ease; }
+  .bar-fill.hp { background: linear-gradient(90deg, #FF0055, #FF4488); }
+  .bar-fill.shield { background: linear-gradient(90deg, #00FF88, #44FFAA); }
+  .bar-fill.boss { background: linear-gradient(90deg, #FF0055, #FFD700); }
+  .hud-score {
+    font-size: 32px; font-weight: bold; color: #FFD700;
+    text-shadow: 0 0 10px rgba(255, 215, 0, 0.5); text-align: right;
+  }
+  .hud-wave { font-size: 16px; color: #00F0FF; text-align: right; }
+  .hud-combo {
+    font-size: 20px; color: #FF0055; text-align: right;
+    min-height: 24px;
+  }
+  .hud-bottom {
+    position: absolute; bottom: 30px; left: 0; width: 100%;
+    display: flex; justify-content: space-between;
+    padding: 0 30px; pointer-events: auto;
+  }
+  .action-btn {
+    width: 80px; height: 80px; border-radius: 50%;
+    border: 3px solid; cursor: pointer;
+    display: flex; flex-direction: column;
+    justify-content: center; align-items: center;
+    position: relative; transition: all 0.2s;
+    font-weight: bold;
+  }
+  .action-btn .btn-icon { font-size: 24px; margin-bottom: 2px; }
+  .action-btn .btn-name { font-size: 11px; }
+  #bomb-btn {
+    border-color: #FFD700;
+    background: rgba(255, 215, 0, 0.1);
+    color: #FFD700;
+    box-shadow: 0 0 15px rgba(255, 215, 0, 0.3);
+  }
+  #skill-btn {
+    border-color: #00F0FF;
+    background: rgba(0, 240, 255, 0.1);
+    color: #00F0FF;
+    box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
+  }
+  .action-btn.ready { animation: btnPulse 1.5s ease-in-out infinite; }
+  @keyframes btnPulse {
+    0%, 100% { box-shadow: 0 0 15px currentColor; }
+    50% { box-shadow: 0 0 30px currentColor; }
+  }
+  .action-btn.cooldown {
+    border-color: #666 !important;
+    color: #666 !important;
+    background: rgba(100, 100, 100, 0.1) !important;
+    cursor: not-allowed;
+    animation: none;
+  }
+  .cd-overlay {
+    position: absolute; inset: 0; border-radius: 50%;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: bold; pointer-events: none;
+  }
+  .btn-count {
+    position: absolute; top: -6px; right: -6px;
+    background: #FF0055; color: #fff;
+    font-size: 14px; font-weight: bold;
+    min-width: 22px; height: 22px;
+    border-radius: 11px; padding: 0 5px;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid #fff;
+  }
+  .boss-hp-bar {
+    position: absolute; top: 90px; left: 50%;
+    transform: translateX(-50%); width: 600px;
+    z-index: 55;
+  }
+  .boss-hp-label {
+    text-align: center; color: #FFD700; font-size: 16px;
+    letter-spacing: 4px; margin-bottom: 4px;
+    text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+  }
+  .boss-hp-container {
+    width: 100%; height: 18px;
+    background: rgba(255, 0, 85, 0.2);
+    border: 2px solid #FF0055;
+    border-radius: 9px; overflow: hidden;
+    box-shadow: 0 0 15px rgba(255, 0, 85, 0.5);
+  }
+  .boss-hp-fill {
+    height: 100%; width: 100%;
+    background: linear-gradient(90deg, #FF0055, #FFD700);
+    border-radius: 9px; transition: width 0.3s ease;
+  }
+  .pause-btn {
+    width: 60px; height: 60px; border-radius: 50%;
+    border: 2px solid #FFF; background: rgba(0, 0, 0, 0.5);
+    color: #FFF; font-size: 18px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .result-stats {
+    display: flex; gap: 80px; margin: 30px 0;
+  }
+  .stat-item { text-align: center; }
+  .stat-value {
+    font-size: 48px; font-weight: bold; color: #FFD700;
+    text-shadow: 0 0 20px rgba(255, 215, 0, 0.5);
+  }
+  .stat-label {
+    font-size: 16px; color: rgba(255, 255, 255, 0.7);
+    letter-spacing: 2px; margin-top: 8px;
+  }
+  .new-record {
+    font-size: 20px; color: #FF0055; margin-bottom: 20px;
+    animation: blink 0.5s step-end infinite;
+  }
+  @keyframes blink { 50% { opacity: 0.3; } }
+  .pause-menu { text-align: center; }
+  .pause-title {
+    font-size: 48px; color: #00F0FF;
+    letter-spacing: 8px; margin-bottom: 40px;
+  }
+  .hidden { display: none !important; }
+  #howto-overlay { line-height: 2; }
+  #howto-overlay p { margin: 8px 0; }
+  #howto-overlay .menu-btn { margin-top: 40px; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="game-wrapper">
+    <canvas id="game-canvas" width="800" height="1200"></canvas>
+
+    <div id="hud" style="display:none">
+      <div class="hud-top">
+        <div class="hud-left">
+          <div class="hud-bar">
+            <span class="hud-label">HP</span>
+            <div class="bar-container">
+              <div class="bar-fill hp" id="hud-hp-fill" style="width:100%"></div>
+            </div>
+          </div>
+          <div class="hud-bar">
+            <span class="hud-label">护盾</span>
+            <div class="bar-container">
+              <div class="bar-fill shield" id="hud-shield-fill" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="hud-right">
+          <div class="hud-score" id="hud-score">0</div>
+          <div class="hud-wave">第 <span id="hud-wave">1</span> 波</div>
+          <div class="hud-combo" id="hud-combo"></div>
+        </div>
+      </div>
+      <div class="boss-hp-bar" id="boss-hp-bar" style="display:none">
+        <div class="boss-hp-label" id="boss-hp-text">BOSS</div>
+        <div class="boss-hp-container">
+          <div class="boss-hp-fill" id="boss-hp-fill" style="width:100%"></div>
+        </div>
+      </div>
+      <div class="hud-bottom">
+        <button class="action-btn ready" id="bomb-btn">
+          <div class="btn-icon">💣</div>
+          <div class="btn-name">炸弹</div>
+          <div class="btn-count" id="hud-bombs">1</div>
+        </button>
+        <button class="pause-btn" id="pause-btn">⏸</button>
+        <button class="action-btn ready" id="skill-btn">
+          <div class="btn-icon">⚡</div>
+          <div class="btn-name">冲刺</div>
+          <div class="cd-overlay" id="hud-skill-cd" style="display:none"></div>
+        </button>
+      </div>
+    </div>
+
+    <div class="overlay" id="menu-overlay">
+      <div class="game-title">SKY WARFARE</div>
+      <div class="game-subtitle">飞 机 大 战</div>
+      <button class="menu-btn primary" id="start-btn">开 始 游 戏</button>
+      <button class="menu-btn" id="howto-btn">游 戏 说 明</button>
+      <div class="menu-footer">
+        <span>最高分: <span id="high-score">0</span></span>
+        <br>
+        移动: <span class="key-hint">WASD / 方向键</span>  技能: <span class="key-hint">K</span>  暂停: <span class="key-hint">ESC</span>
+      </div>
+    </div>
+
+    <div class="overlay hidden" id="howto-overlay">
+      <div class="game-title" style="font-size:48px">游 戏 说 明</div>
+      <div style="max-width:600px;color:rgba(255,255,255,0.8);font-size:18px">
+        <p>🚀 使用 <b style="color:#00F0FF">WASD</b> 或 <b style="color:#00F0FF">方向键</b> 控制战机移动</p>
+        <p>🎯 战机会 <b style="color:#00F0FF">自动射击</b>，专注躲避敌机弹幕</p>
+        <p>⚡ 按 <b style="color:#00F0FF">K键</b> 或点击闪电按钮释放技能</p>
+        <p>💣 点击 <b style="color:#FFD700">炸弹按钮</b> 全屏清屏</p>
+        <p>💎 拾取道具: <b style="color:#00FF88">绿(回血)</b> <b style="color:#00BFFF">蓝(护盾)</b> <b style="color:#FFD700">金(炸弹)</b></p>
+        <p>👹 每 5 波出现一个 <b style="color:#FF0055">BOSS</b>，击败它获得高分！</p>
+        <p>⏸ 按 <b style="color:#00F0FF">ESC</b> 暂停游戏</p>
+      </div>
+      <button class="menu-btn" id="back-btn">返 回</button>
+    </div>
+
+    <div class="overlay hidden" id="pause-overlay">
+      <div class="pause-menu">
+        <div class="pause-title">游 戏 暂 停</div>
+        <button class="menu-btn primary" id="resume-btn">继 续 游 戏</button>
+        <button class="menu-btn" id="quit-btn">返 回 主 菜 单</button>
+      </div>
+    </div>
+
+    <div class="overlay hidden" id="result-overlay">
+      <div class="game-title" id="result-title" style="font-size:56px;color:#FF0055">游 戏 结 束</div>
+      <div id="result-newrecord" class="new-record hidden">🏆 新 纪 录 ！ 🏆</div>
+      <div class="result-stats">
+        <div class="stat-item">
+          <div class="stat-value" id="result-score">0</div>
+          <div class="stat-label">最 终 得 分</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-value" id="result-wave">0</div>
+          <div class="stat-label">到 达 波 次</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-value" id="result-hiscore">0</div>
+          <div class="stat-label">历 史 最 高</div>
+        </div>
+      </div>
+      <button class="menu-btn primary" id="retry-btn">再 来 一 局</button>
+      <button class="menu-btn" id="home-btn">返 回 主 菜 单</button>
+    </div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+<script>
+function showMenu() {
+  document.getElementById('menu-overlay').style.display = 'flex';
+  document.getElementById('menu-overlay').classList.remove('hidden');
+}
+function showResult() {
+  document.getElementById('result-overlay').style.display = 'flex';
+  document.getElementById('result-overlay').classList.remove('hidden');
+}
+function showPause() {
+  document.getElementById('pause-overlay').style.display = 'flex';
+  document.getElementById('pause-overlay').classList.remove('hidden');
+}
+function hideAllOverlays() {
+  ['menu-overlay','result-overlay','pause-overlay','howto-overlay'].forEach(id => {
+    const el = document.getElementById(id);
+    el.classList.add('hidden');
+    el.style.display = 'none';
+  });
+}
+document.getElementById('start-btn').addEventListener('click', () => {
+  Audio.play('click');
+  hideAllOverlays();
+  Game.startGame();
+});
+document.getElementById('howto-btn').addEventListener('click', () => {
+  Audio.play('click');
+  document.getElementById('menu-overlay').style.display = 'none';
+  document.getElementById('menu-overlay').classList.add('hidden');
+  const h = document.getElementById('howto-overlay');
+  h.classList.remove('hidden');
+  h.style.display = 'flex';
+});
+document.getElementById('back-btn').addEventListener('click', () => {
+  Audio.play('click');
+  document.getElementById('howto-overlay').classList.add('hidden');
+  document.getElementById('howto-overlay').style.display = 'none';
+  showMenu();
+});
+document.getElementById('resume-btn').addEventListener('click', () => {
+  Audio.play('click');
+  document.getElementById('pause-overlay').classList.add('hidden');
+  document.getElementById('pause-overlay').style.display = 'none';
+  Game.resume();
+});
+document.getElementById('quit-btn').addEventListener('click', () => {
+  Audio.play('click');
+  Game.state = 'MENU';
+  hideAllOverlays();
+  document.getElementById('hud').style.display = 'none';
+  showMenu();
+  document.getElementById('high-score').textContent = Game.hiScore;
+});
+document.getElementById('retry-btn').addEventListener('click', () => {
+  Audio.play('click');
+  hideAllOverlays();
+  Game.startGame();
+});
+document.getElementById('home-btn').addEventListener('click', () => {
+  Audio.play('click');
+  Game.state = 'MENU';
+  hideAllOverlays();
+  document.getElementById('hud').style.display = 'none';
+  showMenu();
+  document.getElementById('high-score').textContent = Game.hiScore;
+});
+document.getElementById('pause-btn').addEventListener('click', () => {
+  Audio.play('click');
+  Game.togglePause();
+});
+</script>
+</body>
+</html>
